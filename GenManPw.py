@@ -11,40 +11,69 @@ import random
 import shutil
 import sys
 
+from src.consts import *
+
 class GenManPw:
 
-    def __init__(self, iterations):
+    def __init__(self, iterations: int | None = None):
 
         cwd = os.getcwd()
-        workDir = "workDir"
-        configFile = "config.mpl"
 
         # Check configuration directory
 
-        if not path.isdir(path.join(cwd, workDir)):
+        if not path.isdir(path.join(cwd, WORKING_DIRECTORY)):
 
-            os.mkdir(path.join(cwd, workDir))
+            os.mkdir(path.join(cwd, WORKING_DIRECTORY))
 
         # Check configuration file
 
-        if not path.isfile(path.join(cwd, workDir, configFile)) and path.isfile(path.join(cwd, configFile)):
+        if not path.isfile(path.join(cwd, WORKING_DIRECTORY, CONFIG_FILE)) and path.isfile(path.join(cwd, CONFIG_FILE)):
 
-            shutil.copy(path.join(cwd, configFile), path.join(cwd, workDir, configFile))
+            shutil.copy(path.join(cwd, CONFIG_FILE), path.join(cwd, WORKING_DIRECTORY, CONFIG_FILE))
 
         # Set const
 
         self.EXIT_OPS = {"Q", "E", "C", "QUIT", "EXIT", "CANCEL"}
         self.CHOICE = [True, False]
-        self.DATA_TAG = "DATAS"
+        self.DATA_TAG = KEY_DATAS
         self.HASH_TYPE = "sha256"
-        self.ITERATIONS = iterations
 
-        self.logger = maplex.Logger("GenManPw", os.path.join(cwd, workDir, "logs"))
+        self.logger = maplex.Logger("GenManPw", os.path.join(cwd, WORKING_DIRECTORY, "logs"), configFile=os.path.join(cwd, WORKING_DIRECTORY, CONFIG_FILE))
         self.password = "".encode()
 
         # Load configuration
 
-        self.conf = maplex.MapleTree(path.join(os.getcwd(), workDir, configFile))
+        self.conf = maplex.MapleJson(path.join(cwd, WORKING_DIRECTORY, CONFIG_FILE))
+        self.confJson = self.conf.read()
+        self.appSettings = self.confJson.get(KEY_APPLICATION_SETTINGS, None)
+
+        if self.appSettings is None:
+
+            self.logger.warn("Application settings not found in configuration file.")
+            self.appSettings = {}
+            self.confJson[KEY_APPLICATION_SETTINGS] = self.appSettings
+            self.conf.write(self.confJson)
+
+        # Set iterations
+
+        if iterations is not None:
+
+            self.ITERATIONS = iterations
+
+        else:
+
+            iterConf = self.appSettings.get("Iterations", None)
+
+            if iterConf is None:
+
+                self.ITERATIONS = 100000
+                self.appSettings["Iterations"] = self.ITERATIONS
+                self.confJson[KEY_APPLICATION_SETTINGS] = self.appSettings
+                self.conf.write(self.confJson)
+
+            else:
+
+                self.ITERATIONS = iterConf
 
         # Check the OS for clear screen
 
@@ -58,7 +87,7 @@ class GenManPw:
 
         # Get current working directory from configuration file
 
-        cwd = self.conf.readMapleTag("CWD", "Application settings")
+        cwd = self.appSettings.get("WorkingDirectory", "")
 
         if cwd == "":
 
@@ -89,22 +118,23 @@ class GenManPw:
 
                 self.CWD = cwd
 
-        self.logger.debug(f"CWD is: {self.CWD}")
+        self.logger.debug(f"Working directory is: {self.CWD}")
 
-        self.DATA_FILE = path.join(self.CWD, workDir, "datas", "datas.mpl")
-        self.PASS_LIST = path.join(self.CWD, workDir, "datas", "pwList.mpl")
+        self.DATA_FILE = path.join(self.CWD, WORKING_DIRECTORY, KEY_DATAS, "datas.json")
+        self.PASS_LIST = path.join(self.CWD, WORKING_DIRECTORY, KEY_DATAS, "pwList.json")
+        self.dataFileInstance = maplex.MapleJson(self.DATA_FILE)
 
-        # Check data directoy
+        # Check data directory
 
-        if not path.isdir(path.join(self.CWD, workDir, "datas")):
+        if not path.isdir(path.join(self.CWD, WORKING_DIRECTORY, KEY_DATAS)):
 
-            os.makedirs(path.join(self.CWD, workDir, "datas"))
+            os.makedirs(path.join(self.CWD, WORKING_DIRECTORY, KEY_DATAS))
 
         # Check temp directory
 
-        if not path.isdir(path.join(self.CWD, "temp")):
+        if not path.isdir(path.join(self.CWD, WORKING_DIRECTORY, "temp")):
 
-            os.mkdir(path.join(self.CWD, "temp"))
+            os.mkdir(path.join(self.CWD, WORKING_DIRECTORY, "temp"))
 
         # Check data files
 
@@ -112,23 +142,16 @@ class GenManPw:
 
             try:
 
-                with open(self.DATA_FILE, "w") as f:
-                        
-                    f.write(
-"""
-MAPLE
-H DATAS
-E
-EOF
-"""                 )
+                self.dat = {KEY_DATAS: [], KEY_SECURITY_INFO: {}}
+                self.dataFileInstance.write(self.dat)
 
             except Exception as ex:
 
-                self.logger.ShowError(ex)
+                self.logger.error("Failed to initialize data file.", ex)
 
         # Load data file
 
-        self.dat = maplex.MapleTree(self.DATA_FILE)
+        self.dat = self.dataFileInstance.read()
 
     #
     ####################################
@@ -142,12 +165,24 @@ EOF
 
         except Exception as ex:
 
-            self.logger.warn("Could not clear the screen.")
-            self.logger.ShowError(ex)
+            self.logger.error("Failed to clear the screen.", ex)
 
     #
     ####################################
-    # Change key
+    # Check if a list has an element
+
+    def hasElement(self, list: list[dict], key: str, value) -> bool:
+
+        for item in list:
+
+            if item.get(key) == value:
+                return True
+
+        return False
+
+    #
+    ####################################
+    # Change key (maybe not need this function but just in case)
 
     def changeKey(self) -> bool:
 
@@ -155,19 +190,27 @@ EOF
 
             salt = os.urandom(16).hex()
             key = base64.b64encode(hashlib.pbkdf2_hmac(self.HASH_TYPE, self.password, salt.encode(), self.ITERATIONS))
-            self.dat.saveValue("KEY", salt, "SECURITY_INFO", save=True)
-            self.pwfile.changeEncryptionKey(key, True)
+
+            # Save new key and salt
+
+            securityInfo = self.dat.get(KEY_SECURITY_INFO, {})
+            securityInfo[KEY_KEY] = salt
+            self.dat[KEY_SECURITY_INFO] = securityInfo
+            self.dataFileInstance.write(self.dat)
+            currentPasswords = self.pwfile.read()
+            self.pwfile.setEncryption(True, key)
+            self.pwfile.write(currentPasswords)
             self.logger.info("Encryption key changed.")
             return True
         
         except Exception as ex:
 
-            self.logger.ShowError(ex, "Failed to change encryption key.")
+            self.logger.error("Failed to change encryption key.", ex)
             return False
 
     #
     ####################################
-    # Encode file
+    # Encode file (replace this with maples.MapleJson().encrypt() later)
 
     def encodeFile(self, deleteDecodedFile: bool = False) -> bool:
 
@@ -216,6 +259,34 @@ EOF
                 self.logger.ShowError(ex)
 
         return True
+
+    #
+    ##########################
+    # Get site data by site name
+
+    def getSiteData(self, siteName: str):
+
+        siteList = self.dat.get(KEY_DATAS, [])
+        return next((item for item in siteList if item.get(KEY_SITE_NAME) == siteName), {})
+
+    #
+    ##########################
+    # Get account data by site name and account name
+
+    def getAccountData(self, siteName: str, accountName: str):
+
+        siteData = self.getSiteData(siteName)
+        accountList = siteData.get(KEY_ACCOUNTS, [])
+        return next((item for item in accountList if item.get(KEY_ACCOUNT_NAME) == accountName), {})
+
+    #
+    ##########################
+    # Get password tag by site name and account name
+
+    def getPasswordTag(self, siteName: str, accountName: str):
+
+        accountData = self.getAccountData(siteName, accountName)
+        return accountData.get(KEY_PASSWORD_KEY, "")
     
     #
     ##########################
@@ -227,12 +298,13 @@ EOF
 
             # Get account tag
 
-            accountTag = self.dat.readMapleTag(accountName, self.DATA_TAG, siteName)
+            accountTag = self.getPasswordTag(siteName, accountName)
 
             # Decrypt password
 
-            passWdToken = self.pwfile.readMapleTag(accountTag, "PW").encode()
-            salt = self.pwfile.readMapleTag(accountTag, "SALTS") + siteName + accountName
+            psswordFileContent = self.pwfile.read()
+            passWdToken = psswordFileContent.get(KEY_PASSWORD_LIST, {}).get(accountTag, "").encode()
+            salt = psswordFileContent.get(KEY_SALT_LIST, {}).get(accountTag, "") + siteName + accountName
 
             key = base64.b64encode(hashlib.pbkdf2_hmac(self.HASH_TYPE, self.password, salt.encode(), self.ITERATIONS))
             return Fernet(key).decrypt(passWdToken).decode()
@@ -260,8 +332,18 @@ EOF
     
         # Save
 
-        self.pwfile.saveValue(pwTag, token, "PW")
-        self.pwfile.saveValue(pwTag, passSalt, "SALTS", save=True)
+        passDict = self.pwfile.read()
+        passwordList = passDict.get(KEY_PASSWORD_LIST, {})
+        saltList = passDict.get(KEY_SALT_LIST, {})
+
+        passwordList[pwTag] = token
+        saltList[pwTag] = passSalt
+
+        # Update in-memory lists
+        passDict[KEY_PASSWORD_LIST] = passwordList
+        passDict[KEY_SALT_LIST] = saltList
+
+        self.pwfile.write(passDict)
 
     #
     ####################################
@@ -301,8 +383,12 @@ EOF
 
             # Re-hash saved passwords
 
-            for siteName in self.dat.getHeaders(self.DATA_TAG):
-                for accountName in self.dat.getTags(self.DATA_TAG, siteName):
+            for siteData in self.dat.get(KEY_DATAS, []):
+
+                siteName = siteData.get("Site", "")
+                accountList = siteData.get("Accounts", [])
+
+                for accountName in accountList:
 
                     savedPass = self.getPassWd(siteName, accountName)
                     self.encodePassword(savedPass, self.dat.readMapleTag(accountName, self.DATA_TAG, siteName),
@@ -310,8 +396,12 @@ EOF
 
             # Save new password
 
-            self.dat.saveValue("PW", hashedPw, "SECURITY_INFO", save=True)
-            self.dat.saveValue("SALT", passSalt, "SECURITY_INFO", save=True)
+            securityInfo = self.dat.get(KEY_SECURITY_INFO, {})
+            securityInfo[KEY_PASSWORD] = hashedPw
+            securityInfo[KEY_SALT] = passSalt
+
+            self.dat[KEY_SECURITY_INFO] = securityInfo
+            self.dataFileInstance.write(self.dat)
 
             self.logger.info("Hashed new password saved.")
             self.password = binPassWd
@@ -326,8 +416,7 @@ EOF
         
         except Exception as ex:
 
-            self.logger.ShowError(ex)
-            self.logger.error("Failed to change password.")
+            self.logger.error("Failed to change password.", ex)
 
         return ""
 
@@ -762,7 +851,8 @@ EOF
 
                 try:
 
-                    tagList = self.pwfile.getTags("PW")
+                    passwordList = self.pwfile.readOrDefault({}, KEY_PASSWORD_LIST)
+                    tagList = list(passwordList.keys())
                     i = 0
                     pwTag = f"PW{i}"
 
@@ -773,17 +863,36 @@ EOF
 
                 except Exception as ex:
 
-                    self.logger.ShowError(ex)
+                    self.logger.error("Failed to create new tag.", ex)
+                    return False
 
                 # Save tag
 
-                self.dat.saveValue(accountName, pwTag, self.DATA_TAG, siteName, save=True)
+                datDicts = self.dat.get(KEY_DATAS, [])
+                siteData = self.getSiteData(siteName)
+                accountData = {KEY_ACCOUNT_NAME: accountName, KEY_PASSWORD_KEY: pwTag}
+
+                accountList = siteData.get(KEY_ACCOUNTS, [])
+                accountList.append(accountData)
+                siteData[KEY_ACCOUNTS] = accountList
+
+                if siteData.get(KEY_SITE_NAME) is None:
+                    siteData[KEY_SITE_NAME] = siteName
+
+                datDicts.append(siteData)
+                self.dataFileInstance.write(datDicts, KEY_DATAS)
+                self.dat = self.dataFileInstance.read()
 
             else:
 
                 # Get pw tag
 
-                pwTag = self.dat.readMapleTag(accountName, self.DATA_TAG, siteName)
+                accountData = self.getAccountData(siteName, accountName)
+                pwTag = accountData.get(KEY_PASSWORD_KEY, "")
+
+                if pwTag == "":
+                    print(f"No password tag found for account {accountName} at site {siteName}.")
+                    return False
 
             # Encode and save
 
@@ -801,8 +910,8 @@ EOF
 
         except Exception as ex:
 
-            self.logger.error("Failed to generate new password.")
-            self.logger.ShowError(ex)
+            self.logger.error("Failed to generate new password.", ex)
+            return False
 
     #
     ####################################################
@@ -812,7 +921,7 @@ EOF
 
         while True:
 
-            newAccount = input("\nAccount name > ").replace(" ", "_")
+            newAccount = input("\nAccount name > ")
             self.clearScreen()
 
             if newAccount.upper() in self.EXIT_OPS:
@@ -826,13 +935,14 @@ EOF
             
             try:
 
-                accountList = self.dat.getTags(self.DATA_TAG, siteName)
+                siteData = self.getSiteData(siteName)
+                accountList = siteData.get(KEY_ACCOUNTS, [])
 
             except mpex.MapleDataNotFoundException:
 
                 accountList = []
 
-            if newAccount in accountList:
+            if self.hasElement(accountList, KEY_ACCOUNT_NAME, newAccount):
 
                 while True:
 
@@ -872,7 +982,7 @@ EOF
     def selectSite(self, pageInd = 0) -> str:
 
         self.clearScreen()
-        siteList = self.dat.getHeaders(self.DATA_TAG)
+        siteList = list(item.get(KEY_SITE_NAME, "") for item in self.dat.get(KEY_DATAS, []))
         siteList.sort()
         
         if len(siteList) == 0:
@@ -889,7 +999,7 @@ EOF
     def selectAccountName(self, siteName: str, pageInd = 0) -> str:
 
         self.clearScreen()
-        accList = self.dat.getTags(self.DATA_TAG, siteName)
+        accList = list(item.get(KEY_ACCOUNT_NAME, "") for item in self.getSiteData(siteName).get(KEY_ACCOUNTS, []))
         accList.sort()
 
         if len(accList) == 0:
@@ -905,13 +1015,13 @@ EOF
 
     def newSiteData(self):
 
-        siteList = self.dat.getHeaders(self.DATA_TAG)
+        siteList = self.dat.get(KEY_DATAS, [])
 
         while True:
 
             newSite = input("\n\nSite name > ")
 
-            if newSite in siteList:
+            if self.hasElement(siteList, KEY_SITE_NAME, newSite):
 
                 while True:
 
@@ -1169,37 +1279,50 @@ EOF
                                     
                                 # Find account tag
 
-                                accountTag = self.dat.readMapleTag(accountName, self.DATA_TAG, siteName)
+                                accountTag = self.getPasswordTag(siteName, accountName)
 
                                 # Delete password and account data
 
-                                self.pwfile.deleteValue(accountTag, "PW")
-                                self.pwfile.deleteValue(accountTag, "SALTS", save=True)
-                                self.dat.deleteValue(accountName, self.DATA_TAG, siteName, save=True)
+                                passwordFileContent = self.pwfile.read()
+                                passwordList = passwordFileContent.get(KEY_PASSWORD_LIST, [])
+                                saltList = passwordFileContent.get(KEY_SALT_LIST, [])
+                                del passwordList[accountTag]
+                                del saltList[accountTag]
+                                passwordFileContent[KEY_PASSWORD_LIST] = passwordList
+                                passwordFileContent[KEY_SALT_LIST] = saltList
+                                self.pwfile.write(passwordFileContent)
+
+                                siteData = self.getSiteData(siteName)
+                                accountData = self.getAccountData(siteName, accountName)
+                                accountList = siteData.get(KEY_ACCOUNTS, [])
+                                accountList.remove(accountData)
+                                siteData[KEY_ACCOUNTS] = accountList
+                                sitesList = self.dat.get(KEY_DATAS, [])
+
+                                # Remove site data if no accounts remain
+
+                                if len(accountList) == 0:
+
+                                    sitesList = [site for site in sitesList if site.get(KEY_SITE_NAME) != siteName]
+
+                                else:
+
+                                    for site in sitesList:
+
+                                        if site.get(KEY_SITE_NAME) == siteName:
+                                            site[KEY_ACCOUNTS] = accountList
+                                            break
+
+                                self.dataFileInstance.write(sitesList, KEY_DATAS)
+                                self.dat = self.dataFileInstance.read()
                                 print("Account data deleted.")
                                 self.logger.info(f"Account data has been deleted: [Site: {siteName} / Account: {accountName}]")
-                                
-                                self.saveData()
 
                             except Exception as ex:
 
                                 self.logger.error("Failed to delete account data.")
                                 self.logger.ShowError(ex)
                                 break
-
-                            # Delete site data if all accounts have been deleted
-
-                            try:
-
-                                if len(self.dat.getTags(self.DATA_TAG, siteName)) == 0:
-
-                                    self.dat.removeHeader(siteName, self.DATA_TAG, save=True)
-                                    print("Site data deleted.")
-                                    self.logger.info(f"Site data has been deleted: {siteName}")
-
-                            except Exception as ex:
-
-                                self.logger.ShowError(ex)
 
                             return
 
@@ -1311,13 +1434,17 @@ EOF
             try:
 
                 self.logger.info("START")
-                password = self.dat.readMapleTag("PW", "SECURITY_INFO")
+                password = self.dat.get(KEY_SECURITY_INFO, {}).get(KEY_PASSWORD, "")
 
                 # If the first time to use
 
                 if password == "":
 
                     self.logger.info("First time to login.")
+
+                    # Create a new empty password file
+                    self.pwfile = maplex.MapleJson(self.PASS_LIST)
+                    self.pwfile.write({})
 
                     password = self.changeSysPasswd()
 
@@ -1332,7 +1459,7 @@ EOF
                     strPassWd = getpass("\nPassword: ")
 
                     binPassWd = strPassWd.encode()
-                    passSalt = self.dat.readMapleTag("SALT", "SECURITY_INFO")
+                    passSalt = self.dat.get(KEY_SECURITY_INFO, {}).get(KEY_SALT, "")
                     salt = hashlib.pbkdf2_hmac(self.HASH_TYPE, binPassWd, passSalt.encode(), self.ITERATIONS)
                     hashedPw = hashlib.pbkdf2_hmac(self.HASH_TYPE, binPassWd, salt, self.ITERATIONS).hex()
 
@@ -1355,26 +1482,15 @@ EOF
 
                 try:
 
-                    # Check password file exists
-
-                    if not path.exists(self.PASS_LIST):
-
-                        newFile = True
-
-                    else:
-
-                        newFile = False
-
                     # Load password file
 
-                    fileHashSalt = self.dat.readMapleTag("KEY", "SECURITY_INFO").encode()
+                    fileHashSalt = self.dat.get(KEY_SECURITY_INFO, {}).get(KEY_KEY, "").encode()
                     key = base64.b64encode(hashlib.pbkdf2_hmac(self.HASH_TYPE, self.password, fileHashSalt, self.ITERATIONS))
-                    self.pwfile = maplex.MapleTree(self.PASS_LIST, encrypt=True, key=key, createBaseFile=newFile)
+                    self.pwfile = maplex.MapleJson(self.PASS_LIST, encrypt=True, key=key)
 
                 except maplex.MapleException as mex:
 
-                    self.logger(self.logLevel.FATAL, "Failed to load password file.")
-                    self.logger.ShowError(mex)
+                    self.logger.ShowError(mex, "Failed to load password file.", True)
                     return -97
 
                 self.logger.info("System login.")
@@ -1382,8 +1498,7 @@ EOF
                 
             except Exception as ex:
 
-                self.logger(self.logLevel.FATAL, "Failed to startup.")
-                self.logger.ShowError(ex)
+                self.logger.ShowError(ex, "Failed to startup.", True)
                 return -98
 
             try:
@@ -1457,8 +1572,8 @@ EOF
             except Exception as ex:
 
                 self.logger.ShowError(ex)
-                self.logger(self.logLevel.FATAL, "Could not handled the error.")
-                self.logger(self.logLevel.FATAL, "Exit the program.")
+                self.logger.fatal("Could not handled the error.")
+                self.logger.fatal("Exit the program.")
                 return -99
 
             finally:
