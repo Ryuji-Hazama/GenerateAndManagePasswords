@@ -4,3 +4,11 @@ workDir/
 *.uv
 uv.lock
 .venv/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Logs
+*.log
+logs/

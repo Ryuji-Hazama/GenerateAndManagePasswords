@@ -11,6 +11,7 @@ import random
 import shutil
 import sys
 
+# TODO: Remove src.consts after refactoring components.
 from src.consts import *
 
 class GenManPw:
@@ -1592,6 +1593,8 @@ gmp = GenManPw(1)
 gmp.mainMenu()
 
 # TODO_List:
+
+# Refactor project structure # !! Priority: High
 
 # Settings menu
     # Change system password
